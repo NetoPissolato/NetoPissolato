@@ -1,24 +1,15 @@
-<img src="assets/cabecalho.svg" width="100%" alt="José Pissolato, Hunter de código: o Gon carrega o Jajanken ao lado do nome enquanto o terminal digita saisho wa guu, jan, ken, DEPLOY" />
+<p><img src="assets/cabecalho.svg" width="100%" alt="José Pissolato, dev full-stack: a cena do Aizen no trono racha e se quebra em cacos como vidro, revelando o olhar com a cruz de luz por baixo" /></p>
 
-<p align="center">
-  Faço software de ponta a ponta: do C++ nativo dentro de um app Electron até o ERP rodando em VPS.<br/>
-  Tipo de Nen: <b>Reforço</b>. Treino todo dia.
+<p><img src="assets/ficha.svg" width="100%" alt="Registro: José I. Pissolato Neto, dev full-stack, quinta divisão, no GitHub desde 20/05/2019, Brasil. Habilidades: backend, bots, desktop, tempo real, front e IA" /></p>
+
+<p>
+  <a href="https://aizenlive.online"><img src="assets/aizen.svg" width="100%" alt="Projeto 1, AIZEN: sua turma numa sala só, com call, salas 3D com telão pra assistir junto e jogos com os amigos" /></a>
+  <img src="assets/aizenia.svg" width="100%" alt="Projeto 2, AizenIA: memória de código persistente pra agentes de IA" />
+  <img src="assets/aizenlive.svg" width="100%" alt="Projeto 3, AizenLive: plugin do OBS com multistream, chats juntos, alertas e painel pra equipe" />
+  <a href="https://github.com/NetoPissolato/lmc-concessionaria"><img src="assets/erp.svg" width="100%" alt="Projeto 4, ERP de concessionária: API, painel web e site" /></a>
+  <a href="https://github.com/NetoPissolato/spacercord-releases/releases/latest"><img src="assets/spacercord.svg" width="100%" alt="Projeto 5, Spacercord: compartilhe a tela escolhendo quais programas levam áudio junto. Baixar a última versão" /></a>
 </p>
 
-<p align="center">
-  <img src="assets/licenca.svg" width="49%" alt="Hunter License: José I. Pissolato Neto, Hunter de Código, Nen tipo Reforço, emitida em 20/05/2019" />
-  <img src="assets/nen.svg" width="49%" alt="Teste da água: hexágono do Nen como mapa de habilidades, resultado Reforço" />
-</p>
+<p><img src="assets/anel.svg" width="100%" alt="Reiatsu: contribuições do último ano num anel em volta da lua, um traço por dia" /></p>
 
-<img src="assets/secao-arcos.svg" width="100%" alt="Arcos: o que eu tô construindo" />
-
-<a href="https://github.com/NetoPissolato/spacercord-releases/releases"><img src="assets/arco-1.svg" width="100%" alt="Arco 01, projeto em destaque, Spacercord: compartilhe a tela escolhendo quais programas levam áudio junto. Baixar a versão 0.21.1" /></a>
-
-<p align="center">
-  <img src="assets/arco-2.svg" width="49%" alt="Arco 02, Jarvis: memória de código persistente pra agentes de IA" />
-  <img src="assets/arco-3.svg" width="49%" alt="Arco 03, ERP de concessionária: API, painel web e deploy em VPS" />
-</p>
-
-<img src="assets/floresta.svg" width="100%" alt="Treino diário: o Gon pesca ao lado do gráfico; cada folha de capim é um dia de contribuições no último ano" />
-
-<img src="assets/rodape.svg" width="100%" alt="Valeu pela visita! O Gon faz sinal de paz" />
+<p><img src="assets/rodape.svg" width="100%" alt="Desde quando você achou que isso era só um README? Valeu pela visita!" /></p>

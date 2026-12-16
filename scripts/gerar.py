@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Gera os SVGs do perfil.
+"""Gera os SVGs do perfil (tema Aizen, roxo e preto, composicao de Bleach).
 
-Os cartoes fixos saem iguais toda vez (aleatoriedade com semente). A floresta
-depende do calendario de contribuicoes e a licenca usa o avatar atual, os dois
-lidos do GitHub, por isso a Action roda este script todo dia. Sem GITHUB_TOKEN a
-floresta e pulada e o arquivo que ja existe fica como esta.
+Topo: a cena do trono racha e se quebra em cacos (Kyoka Suigetsu), revela outra por
+baixo e se recompoe. Ficha: painel claro e escuro cortado na diagonal. Projetos:
+faixas numeradas em kanji, alternando o lado. Contribuicoes: anel de um ano em volta
+da lua, um traco por dia.
 
-Fonte: subconjunto da Cascadia Mono (SIL OFL, ver fontes/OFL.txt) renomeado
-pra HunterMono. Cada SVG embute so os caracteres que usa.
-Imagens: scripts/imagens, embutidas em base64 (SVG em <img> nao busca nada de fora).
+Os paineis fixos saem iguais toda vez (aleatoriedade com semente). O anel depende do
+calendario de contribuicoes e a ficha usa o avatar atual, os dois lidos do GitHub, por
+isso a Action roda este script todo dia. Sem GITHUB_TOKEN o anel e pulado e o arquivo
+que ja existe fica como esta. Kanji novo aqui: rodar scripts/kanji.py.
 """
-import base64
-import io
 import json
 import math
 import os
@@ -19,537 +18,312 @@ import random
 import sys
 import urllib.request
 from datetime import date
-from pathlib import Path
 
-RAIZ = Path(__file__).resolve().parent.parent
-ASSETS = RAIZ / "assets"
-AQUI = Path(__file__).resolve().parent
-FONTES = AQUI / "fontes"
-IMAGENS = AQUI / "imagens"
-USUARIO = os.environ.get("PERFIL", "NetoPissolato")
+from tela import (APAGADO, LILAS, LINHA, MAGENTA, PRETO, SUAVE, TEXTO, USUARIO, VIOLETA, Tela, avatar, brasas, brilho,
+                  cruz, imagem, largura, mascara_x, petalas, quebrar)
 
-# Paleta: grafite neutro, ambar do Jajanken e do friso da jaqueta como acento.
-# O verde fica com as imagens do Gon e com o capim.
-BG0 = "#0a0b0d"
-BG1 = "#111317"
-BG2 = "#181b21"
-LINHA = "#272b33"
-ACENTO = "#ffab40"
-ACENTO_ESC = "#b8641a"
-BRASA = "#ffd27a"
-CLARO = "#e7ebef"
-TEXTO = "#f1f3f5"
-SUAVE = "#9aa3ad"
-APAGADO = "#5f6772"
-OURO = "#f0c060"
-GRAMA = "#3fbf7f"
-GRAMA_ESC = "#1d6f4b"
-GRAMA_CLARA = "#9be8b8"
-AGUA = "#8cc8ff"
-VAGALUME = "#ffd66b"
-CINZA = "#8b949e"  # legivel em tema claro e escuro
-
-AVANCO = 1200 / 2048  # largura de um caractere da Cascadia Mono, em em
+W = 1200
+PAPEL = "#ece4f7"
+TINTA = "#140b22"
+TINTA_SUAVE = "#5e4d7c"
+NUM = "壱弐参肆伍"
 
 
-def esc(s):
-    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+def forma(t, pts, nome="forma"):
+    d = "M" + "L".join(f"{x:.1f} {y:.1f}" for x, y in pts) + "Z"
+    t.defs.append(f'<clipPath id="{nome}"><path d="{d}"/></clipPath>')
+    return d
 
 
-def largura(texto, tam, ls=0):
-    return len(texto) * (tam * AVANCO + ls)
+def faixa_forma(t, lado):
+    """Pontas cortadas na diagonal; lado inverte a inclinacao."""
+    h, inc = t.h, 36
+    return forma(t, [(inc, 0), (W, 0), (W - inc, h), (0, h)] if lado == 0 else [(0, 0), (W - inc, 0), (W, h), (inc, h)])
 
 
-def quebrar(texto, tam, maximo):
-    linhas, atual = [], ""
-    for palavra in texto.split():
-        teste = f"{atual} {palavra}".strip()
-        if largura(teste, tam) > maximo and atual:
-            linhas.append(atual)
-            atual = palavra
-        else:
-            atual = teste
-    return linhas + [atual]
+def luz_na_borda(t, d, dur, atraso=0):
+    t.css.append("@keyframes corre{to{stroke-dashoffset:-100}}")
+    t.add(f'<path d="{d}" fill="none" stroke="{LILAS}" stroke-width="2" pathLength="100" stroke-dasharray="7 93" '
+          f'style="animation:corre {dur}s linear -{atraso}s infinite"/>')
 
 
-def imagem(nome):
-    tipo = {"webp": "image/webp", "png": "image/png", "jpg": "image/jpeg"}[nome.rsplit(".", 1)[1]]
-    return f"data:{tipo};base64," + base64.b64encode((IMAGENS / nome).read_bytes()).decode()
+def grad_num(t):
+    t.defs.append(f'<linearGradient id="n" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/>'
+                  f'<stop offset=".45" stop-color="{MAGENTA}"/><stop offset="1" stop-color="{VIOLETA}" stop-opacity=".5"/></linearGradient>')
+    t.css.append("@keyframes resp{0%,100%{opacity:.7}50%{opacity:1}}")
 
 
-def avatar():
-    try:
-        with urllib.request.urlopen(f"https://github.com/{USUARIO}.png?size=320", timeout=20) as r:
-            tipo = r.headers.get_content_type()
-            return f"data:{tipo};base64," + base64.b64encode(r.read()).decode()
-    except Exception as e:  # sem rede: a licenca sai com silhueta
-        print(f"  avatar indisponivel ({e})")
-        return None
-
-
-_cache_fonte = {}
-
-
-def subconjunto(peso, chars):
-    from fontTools.ttLib import TTFont
-    from fontTools import subset
-
-    chave = (peso, "".join(sorted(chars)))
-    if chave in _cache_fonte:
-        return _cache_fonte[chave]
-    fonte = TTFont(FONTES / f"huntermono-{peso}.woff2")
-    opts = subset.Options()
-    opts.flavor = "woff2"
-    opts.hinting = False
-    opts.layout_features = ["kern"]
-    opts.name_IDs = ["*"]
-    s = subset.Subsetter(opts)
-    s.populate(text="".join(chars))
-    s.subset(fonte)
-    buf = io.BytesIO()
-    fonte.save(buf)
-    dados = base64.b64encode(buf.getvalue()).decode()
-    _cache_fonte[chave] = dados
-    return dados
-
-
-class Tela:
-    def __init__(self, w, h, titulo, desc):
-        self.w, self.h = w, h
-        self.titulo, self.desc = titulo, desc
-        self.defs, self.css, self.corpo = [], [], []
-        self.usados = {400: set(), 700: set()}
-
-    def usa(self, texto, peso=400):
-        self.usados[peso].update(texto)
-
-    def txt(self, x, y, texto, tam, peso=400, cor=TEXTO, anchor=None, ls=0, extra=""):
-        self.usa(texto, peso)
-        a = f' text-anchor="{anchor}"' if anchor else ""
-        l = f' letter-spacing="{ls}"' if ls else ""
-        self.corpo.append(
-            f'<text x="{x:.1f}" y="{y:.1f}" font-size="{tam}" font-weight="{peso}" '
-            f'fill="{cor}"{a}{l} {extra}>{esc(texto)}</text>'
-        )
-
-    def add(self, *partes):
-        self.corpo.extend(partes)
-
-    def svg(self):
-        faces = "".join(
-            "@font-face{font-family:'HunterMono';font-weight:%d;"
-            "src:url(data:font/woff2;base64,%s) format('woff2')}" % (p, subconjunto(p, c))
-            for p, c in self.usados.items()
-            if c
-        )
-        css = faces + "text{font-family:'HunterMono',ui-monospace,Menlo,Consolas,monospace}" + "".join(self.css)
-        return (
-            f'<svg xmlns="http://www.w3.org/2000/svg" width="{self.w}" height="{self.h}" '
-            f'viewBox="0 0 {self.w} {self.h}" role="img" aria-labelledby="t d">'
-            f'<title id="t">{esc(self.titulo)}</title><desc id="d">{esc(self.desc)}</desc>'
-            f'<defs><style>{css}</style>{"".join(self.defs)}</defs>{"".join(self.corpo)}</svg>'
-        )
-
-    def salvar(self, nome):
-        ASSETS.mkdir(exist_ok=True)
-        conteudo = self.svg()
-        (ASSETS / nome).write_text(conteudo, encoding="utf-8")
-        print(f"  {nome}  {len(conteudo) // 1024} KB")
-
-
-FILTROS = (
-    '<filter id="brilho" x="-50%" y="-50%" width="200%" height="200%">'
-    '<feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/>'
-    '<feMergeNode in="SourceGraphic"/></feMerge></filter>'
-    '<filter id="nevoa" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="28"/></filter>'
-    '<filter id="nevoa-p" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="10"/></filter>'
-)
-
-
-def base(t, rx=22, fundo=None):
-    """Clip arredondado, fundo e abre o grupo recortado. Fechar com fechar()."""
-    t.defs.append(f'<clipPath id="card"><rect width="{t.w}" height="{t.h}" rx="{rx}"/></clipPath>')
-    t.add('<g clip-path="url(#card)">', f'<rect width="{t.w}" height="{t.h}" fill="{fundo or BG1}"/>')
-
-
-def fechar(t, rx=22, borda=LINHA, opacidade=1):
-    t.add('</g>', f'<rect x=".75" y=".75" width="{t.w - 1.5}" height="{t.h - 1.5}" rx="{rx}" fill="none" '
-                  f'stroke="{borda}" stroke-opacity="{opacidade}" stroke-width="1.5"/>')
-
-
-def capim(rnd, x0, x1, chao, hmin, hmax, cor, passo=6, grupos=10):
-    folhas = []
-    x = x0
-    while x < x1:
-        h = rnd.uniform(hmin, hmax)
-        w = rnd.uniform(1.6, 2.8)
-        dobra = rnd.uniform(-5, 5)
-        folhas.append(f"M{x - w:.1f} {chao}Q{x - w + dobra * .3:.1f} {chao - h * .5:.1f} {x + dobra:.1f} {chao - h:.1f}"
-                      f"Q{x + w + dobra * .3:.1f} {chao - h * .5:.1f} {x + w:.1f} {chao}Z")
-        x += rnd.uniform(passo * .6, passo * 1.4)
-    tam = max(1, len(folhas) // grupos)
-    return "".join(
-        f'<g class="balanca" style="animation-duration:{rnd.uniform(4.5, 7.5):.1f}s;animation-delay:-{rnd.uniform(0, 5):.1f}s">'
-        f'<path fill="{cor}" d="{"".join(folhas[i:i + tam])}"/></g>'
-        for i in range(0, len(folhas), tam))
-
-
-CSS_BALANCA = (
-    ".balanca{transform-box:fill-box;transform-origin:50% 100%;"
-    "animation:balanca 6s ease-in-out infinite alternate}"
-    "@keyframes balanca{from{transform:skewX(-4deg)}to{transform:skewX(4deg)}}"
-)
-CSS_VIVO = ".vivo{animation:vivo 2s ease-in-out infinite}@keyframes vivo{50%{opacity:.3}}"
-
-
-def pontos(t):
-    t.defs.append(f'<pattern id="pontos" width="28" height="28" patternUnits="userSpaceOnUse">'
-                  f'<circle cx="2" cy="2" r="1" fill="{LINHA}"/></pattern>')
-    t.add(f'<rect width="{t.w}" height="{t.h}" fill="url(#pontos)" opacity=".45"/>')
-
-
-# ---------------------------------------------------------------- cabecalho
-CICLO = 10  # segundos do jan-ken; o clarao do punho bate com o DEPLOY!
-DEPLOY_EM = 50  # % do ciclo
+# ---------------------------------------------------------------- topo: o espelho quebra
+CICLO = 12  # segundos: inteiro, racha, quebra, mostra o que tem por baixo, recompoe
+QUEBRA = 44  # % do ciclo
 
 
 def cabecalho():
-    rnd = random.Random(405)
-    t = Tela(1200, 400, "José Pissolato — Hunter de código",
-             "Gon carregando o Jajanken ao lado do nome. O terminal digita saisho wa guu, jan, ken, DEPLOY "
-             "e o punho do Gon brilha no DEPLOY.")
-    # imagem do Gon: 1100x648, punho em (367, 222) no arquivo
-    esc_img, ix, iy = 470 / 648, 505, -18
-    pw, ph = 1100 * esc_img, 648 * esc_img
-    px, py = ix + 367 * esc_img, iy + 222 * esc_img
+    rnd = random.Random(11)
+    H = 560
+    t = Tela(W, H, "José Pissolato, dev full-stack",
+             "Aizen no trono em roxo e preto. A cena racha e se quebra em cacos como vidro, revelando por baixo o olhar "
+             "com a cruz de luz, e depois se recompõe. Ao lado, o nome José Pissolato e os kanji de Kyoka Suigetsu.")
+    g = QUEBRA
+    P = (830, 225)  # onde o espelho racha: o rosto
+    e2, x2, y2 = 1.36, 286, -40  # olhar.webp: 736x414
+    d = forma(t, [(0, 0), (W, 0), (W, H - 34), (0, H)])
+    brilho(t, "mag", MAGENTA)
     t.defs.append(
-        f'<radialGradient id="fundo" cx="72%" cy="40%" r="75%"><stop offset="0" stop-color="#1d1a17"/>'
-        f'<stop offset=".6" stop-color="{BG1}"/><stop offset="1" stop-color="{BG0}"/></radialGradient>'
-        f'<linearGradient id="some" gradientUnits="userSpaceOnUse" x1="{ix + 50}" y1="0" x2="{ix + 220}" y2="0">'
-        '<stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient>'
-        f'<mask id="mascara"><rect width="1200" height="400" fill="url(#some)"/></mask>'
-        f'<radialGradient id="clarao"><stop offset="0" stop-color="#fff"/><stop offset=".25" stop-color="{BRASA}"/>'
-        f'<stop offset=".6" stop-color="{ACENTO}" stop-opacity=".35"/><stop offset="1" stop-color="{ACENTO}" stop-opacity="0"/>'
-        '</radialGradient>'
-        + FILTROS
-    )
-    a = DEPLOY_EM
+        f'<image id="cena" href="{imagem("trono.webp")}" x="-66" y="0" width="{1199 * 1.4:.0f}" height="{H}"/>'
+        f'<linearGradient id="esq" x1="0" y1="0" x2="1" y2="0"><stop offset=".3" stop-color="{PRETO}"/>'
+        f'<stop offset=".6" stop-color="{PRETO}" stop-opacity="0"/></linearGradient>'
+        f'<linearGradient id="pe" x1="0" y1="0" x2="0" y2="1"><stop offset=".62" stop-color="{PRETO}" stop-opacity="0"/>'
+        f'<stop offset="1" stop-color="{PRETO}" stop-opacity=".9"/></linearGradient>'
+        f'<linearGradient id="kg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="{MAGENTA}"/></linearGradient>'
+        f'<linearGradient id="nomeg" x1="0" y1="0" x2="0" y2="1"><stop offset=".25" stop-color="#fff"/><stop offset="1" stop-color="{LILAS}"/></linearGradient>')
     t.css.append(
-        CSS_BALANCA
-        + ".pulsa{transform-box:fill-box;transform-origin:center;animation:pulsa 4s ease-in-out infinite}"
-        "@keyframes pulsa{0%,100%{transform:scale(.92);opacity:.18}50%{transform:scale(1.08);opacity:.32}}"
-        ".sobe{animation:sobe 5s linear infinite}"
-        "@keyframes sobe{0%{transform:translateY(0);opacity:0}15%{opacity:1}100%{transform:translateY(-220px);opacity:0}}"
-        f".clarao{{transform-box:fill-box;transform-origin:center;mix-blend-mode:screen;animation:clarao {CICLO}s ease-out infinite}}"
-        f"@keyframes clarao{{0%,{a - 1}%{{transform:scale(.5);opacity:0}}{a}%{{transform:scale(1.35);opacity:1}}"
-        f"{a + 8}%{{transform:scale(1);opacity:.45}}90%{{transform:scale(.95);opacity:.3}}100%{{transform:scale(.5);opacity:0}}}}"
-        ".cursor{animation:pisca 1s steps(1) infinite}@keyframes pisca{50%{opacity:0}}"
-    )
-    base(t, 24, "url(#fundo)")
-    pontos(t)
+        ".caco{transform-box:view-box}"
+        f"@keyframes inteira{{0%,{g}%{{opacity:1}}{g + .5}%,95.5%{{opacity:0}}96%,100%{{opacity:1}}}}"
+        f".inteira{{animation:inteira {CICLO}s steps(1,end) infinite}}"
+        f"@keyframes aresta{{0%,{g - 6}%{{opacity:0}}{g - 4}%{{opacity:1}}86%{{opacity:.9}}96%,100%{{opacity:0}}}}"
+        f".aresta{{opacity:0;animation:aresta {CICLO}s linear infinite}}"
+        f"@keyframes clarao{{0%,{g - 1}%{{opacity:0}}{g}%{{opacity:.35}}{g + 5}%,100%{{opacity:0}}}}"
+        f".f{{opacity:0;animation:clarao {CICLO}s ease-out infinite}}"
+        "@keyframes arde{0%,100%{opacity:.3;transform:scale(.85)}45%{opacity:.9;transform:scale(1.1)}70%{opacity:1;transform:scale(1.04)}}"
+        ".a{transform-box:fill-box;transform-origin:center;mix-blend-mode:screen;animation:arde 4.5s ease-in-out infinite}"
+        f"@keyframes cheio{{0%,{g}%{{opacity:0}}{g + 4}%,84%{{opacity:1}}94%,100%{{opacity:0}}}}"
+        f".cheio{{opacity:0;animation:cheio {CICLO}s ease-in-out infinite}}"
+        "@keyframes grava{0%,100%{opacity:.45}50%{opacity:1}}")
+    t.add('<g clip-path="url(#forma)">', f'<rect width="{W}" height="{H}" fill="{PRETO}"/>')
 
-    # brasa atras do punho e particulas subindo
-    t.add(f'<ellipse class="pulsa" cx="{px:.0f}" cy="{py + 20:.0f}" rx="210" ry="190" fill="{ACENTO}" filter="url(#nevoa)"/>')
-    for _ in range(18):
-        t.add(f'<circle class="sobe" style="animation-delay:-{rnd.uniform(0, 5):.2f}s;animation-duration:{rnd.uniform(3.8, 6.5):.2f}s" '
-              f'cx="{rnd.uniform(640, 1180):.0f}" cy="{rnd.uniform(300, 400):.0f}" r="{rnd.uniform(1.2, 2.8):.1f}" '
-              f'fill="{rnd.choice([BRASA, ACENTO, TEXTO])}"/>')
+    # o que esta por baixo da ilusao
+    t.add(f'<image href="{imagem("olhar.webp")}" x="{x2}" y="{y2}" width="{736 * e2:.0f}" height="{414 * e2:.0f}"/>')
+    for cx, cy, rx, ry, atraso in [(583, 305, 200, 64, 0), (583, 305, 50, 180, 0), (290, 290, 140, 140, 2)]:
+        t.add(f'<ellipse class="a" style="animation-delay:-{atraso}s" cx="{x2 + cx * e2:.0f}" cy="{y2 + cy * e2:.0f}" '
+              f'rx="{rx}" ry="{ry}" fill="url(#mag)"/>')
 
-    t.add(f'<image href="{imagem("gon-jajanken.webp")}" x="{ix}" y="{iy}" width="{pw:.0f}" height="{ph:.0f}" mask="url(#mascara)"/>',
-          f'<circle class="clarao" cx="{px:.0f}" cy="{py:.0f}" r="95" fill="url(#clarao)"/>')
+    # a cena inteira cobre as emendas dos cacos enquanto nada quebrou
+    t.add('<use class="inteira" href="#cena"/>')
+    angs = [i * 30 + rnd.uniform(-10, 10) for i in range(12)]
+    raios = [0, 100, 225, 400, 1000]
+    pts = [[P] * 12]
+    for k in range(1, 5):
+        linha = []
+        for a in angs:
+            r = raios[k] * (1 + (rnd.uniform(-.16, .16) if k < 4 else 0))
+            linha.append((P[0] + r * math.cos(math.radians(a)), P[1] + r * math.sin(math.radians(a))))
+        pts.append(linha)
+    n = 0
+    for k in range(4):
+        for j in range(12):
+            q = [pts[k][j], pts[k][(j + 1) % 12], pts[k + 1][(j + 1) % 12], pts[k + 1][j]]
+            cx = min(max(sum(p[0] for p in q) / 4, 0), W)
+            cy = min(max(sum(p[1] for p in q) / 4, 0), H)
+            dx, dy = cx - P[0], cy - P[1]
+            dist = math.hypot(dx, dy) or 1
+            voo = (70 + 80 * k) * rnd.uniform(.8, 1.3)
+            tx, ty = dx / dist * voo, dy / dist * voo + 40 * k  # os de fora caem mais
+            rot = rnd.uniform(-28, 28) * (1.5 - k * .3)
+            ini = g + k * 1.5 + rnd.uniform(0, 1)
+            caminho = "M" + "L".join(f"{x:.1f} {y:.1f}" for x, y in q) + "Z"
+            t.defs.append(f'<clipPath id="c{n}"><path d="{caminho}"/></clipPath>')
+            t.css.append(f"@keyframes c{n}{{0%,{ini:.1f}%{{transform:none;opacity:1}}{ini + 16:.1f}%,84%"
+                         f"{{transform:translate({tx:.0f}px,{ty:.0f}px) rotate({rot:.0f}deg);opacity:0}}96%,100%{{transform:none;opacity:1}}}}")
+            t.add(f'<g class="caco" style="transform-origin:{cx:.0f}px {cy:.0f}px;animation:c{n} {CICLO}s cubic-bezier(.3,.7,.4,1) infinite">'
+                  f'<g clip-path="url(#c{n})"><use href="#cena"/></g>'
+                  f'<path class="aresta" d="{caminho}" fill="none" stroke="#f3e6ff" stroke-width="1.3"/></g>')
+            n += 1
 
-    # texto
-    t.add(f'<text x="72" y="112" font-size="15" font-weight="700" letter-spacing="4" fill="{ACENTO}">'
-          f'▸ HUNTER DE CÓDIGO<tspan fill="{APAGADO}"> · BRASIL</tspan></text>')
-    t.usa("▸ HUNTER DE CÓDIGO · BRASIL", 700)
-    t.txt(72, 190, "JOSÉ PISSOLATO", 66, 700, TEXTO, ls=2)
-    t.txt(74, 234, "dev full-stack · desktop · web · bots · IA", 20, 400, SUAVE)
+    t.add(f'<rect width="{W}" height="{H}" fill="url(#esq)"/>', f'<rect width="{W}" height="{H}" fill="url(#pe)"/>',
+          f'<rect class="f clarao" width="{W}" height="{H}" fill="{LILAS}"/>')
+    brasas(t, rnd, 12, 700, 1180)
 
-    # jan-ken em loop: cada pedaco aparece e fica ate o fim do ciclo
-    t.add(f'<rect x="72" y="276" width="566" height="50" rx="14" fill="{BG0}" fill-opacity=".8" stroke="{LINHA}"/>')
-    x0, y, tam = 96, 308, 18
-    cw = tam * AVANCO
-    pedacos = [("$", ACENTO, 700, 0), (" saisho wa guu,", SUAVE, 400, 6), (" jan...", SUAVE, 400, 22),
-               (" ken...", SUAVE, 400, 36), (" DEPLOY!", BRASA, 700, DEPLOY_EM)]
-    col = 0
-    cursor_pos = []
-    for i, (texto, cor, peso, entra) in enumerate(pedacos):
-        nome = f"jk{i}"
-        t.css.append(f".{nome}{{animation:{nome} {CICLO}s steps(1) infinite}}"
-                     f"@keyframes {nome}{{0%{{opacity:{1 if entra == 0 else 0}}}{max(entra, 0.01)}%{{opacity:1}}92%{{opacity:0}}}}")
-        extra = f'class="{nome}"' + (' filter="url(#brilho)"' if "DEPLOY" in texto else "")
-        recuo = len(texto) - len(texto.lstrip())  # SVG engole espaco no comeco do <text>
-        t.txt(x0 + (col + recuo) * cw, y, texto.lstrip(), tam, peso, cor, extra=extra)
-        col += len(texto)
-        cursor_pos.append((entra, x0 + col * cw + 3))
-    quadros = "".join(f"{max(e, 0.01)}%{{transform:translateX({x - cursor_pos[0][1]:.1f}px)}}" for e, x in cursor_pos)
-    t.css.append(f".anda{{animation:anda {CICLO}s steps(1) infinite}}"
-                 f"@keyframes anda{{0%{{transform:translateX(0)}}{quadros}92%{{transform:translateX(0)}}}}")
-    t.add(f'<g class="anda"><rect class="cursor" x="{cursor_pos[0][1]:.1f}" y="292" width="10" height="20" fill="{ACENTO}"/></g>')
+    # kanji em coluna, como titulo de capitulo
+    t.add(f'<path d="M122 96V470" stroke="{LILAS}" stroke-opacity=".35"/>')
+    for i, k in enumerate("鏡花水月"):
+        t.txt(76, 150 + i * 92, k, 64, "kanji", "url(#kg)", anchor="middle",
+              extra=f'style="animation:grava 5s ease-in-out {i * .6 - 5:.1f}s infinite"')
 
-    t.add(capim(rnd, -10, 1210, 402, 16, 40, "#121419", passo=5, grupos=12),
-          capim(rnd, -10, 1210, 402, 8, 24, "#171a20", passo=6, grupos=12))
-    for x, y, sx, sy in [(20, 20, 1, 1), (1180, 20, -1, 1), (20, 380, 1, -1), (1180, 380, -1, -1)]:
-        t.add(f'<path d="M{x} {y + 18 * sy}V{y}H{x + 18 * sx}" fill="none" stroke="{SUAVE}" stroke-width="2" opacity=".4"/>')
-    fechar(t, 24)
+    t.txt(160, 96, "DEV FULL-STACK · BRASIL", 15, "forte", LILAS, ls=5)
+    t.txt(158, 190, "JOSÉ", 46, "corte", TEXTO, ls=20)
+    tam = min(100, 640 / largura("PISSOLATO", 1, "corte", 0))
+    t.add(t.t(152, 296, "PISSOLATO", round(tam), "corte", "none", extra=f'stroke="{TEXTO}" stroke-width="1.6"'),
+          '<g class="cheio">' + t.t(152, 296, "PISSOLATO", round(tam), "corte", "url(#nomeg)") + '</g>')
+    t.add(f'<path d="M158 322H600L590 326H158Z" fill="{MAGENTA}"/>')
+    t.txt(158, 358, "desktop · web · bots · tempo real · IA", 18, "mono", SUAVE)
+    t.txt(158, 432, "o que você vê na tela", 23, "leve", TEXTO)
+    t.txt(158, 464, "é só o que eu deixei você ver.", 23, "leve", LILAS)
+    petalas(t, rnd, 18, 200, 1400)
+    t.add('</g>')
+    luz_na_borda(t, d, 10)
     return t
 
 
-# ---------------------------------------------------------------- licenca
-def licenca(foto):
+# ---------------------------------------------------------------- ficha: registro e habilidades
+HABILIDADES = [("BACKEND", "Python / FastAPI", .95), ("BOTS", "automação", .9), ("DESKTOP", "Electron / C++", .85),
+               ("TEMPO REAL", "WebRTC / LiveKit", .84), ("FRONT", "React / Next.js", .8), ("IA", "MCP / agentes", .78)]
+
+
+def ficha(foto):
     rnd = random.Random(1998)
-    t = Tela(600, 360, "Hunter License de José Pissolato",
-             "Licença Hunter: José I. Pissolato Neto, Hunter de Código, tipo de Nen Reforço, emitida em 20/05/2019.")
+    H = 340
+    D0, D1 = 700, 610  # a diagonal que separa o claro do escuro: x no topo e embaixo
+    t = Tela(W, H, "Registro e habilidades",
+             "À esquerda, em papel claro: José I. Pissolato Neto, dev full-stack, quinta divisão, no GitHub desde 20/05/2019, "
+             "Brasil, ativo. À direita, no escuro, as habilidades em barras: backend, bots, desktop, tempo real, front e IA.")
+    quadro = "M60 60H230V252L206 280H60Z"
+    papel = f"M0 0H{D0}L{D1} {H}H0Z"
     t.defs.append(
-        f'<linearGradient id="fundo" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{BG2}"/>'
-        f'<stop offset="1" stop-color="{BG0}"/></linearGradient>'
-        '<linearGradient id="holo" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/>'
-        f'<stop offset=".45" stop-color="#fff" stop-opacity=".07"/><stop offset=".55" stop-color="{OURO}" stop-opacity=".12"/>'
-        '<stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>'
-        f'<linearGradient id="pessoa" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{SUAVE}"/>'
-        f'<stop offset="1" stop-color="{SUAVE}" stop-opacity=".12"/></linearGradient>'
-        '<clipPath id="foto"><rect x="40" y="96" width="136" height="172" rx="14"/></clipPath>'
-        + FILTROS
-    )
+        f'<clipPath id="papel"><path d="{papel}"/></clipPath><clipPath id="foto"><path d="{quadro}"/></clipPath>'
+        '<filter id="duo" color-interpolation-filters="sRGB"><feColorMatrix values=".3 .59 .11 0 0 .3 .59 .11 0 0 .3 .59 .11 0 0 0 0 0 1 0"/>'
+        '<feComponentTransfer><feFuncR type="table" tableValues=".05 .55 .98"/><feFuncG type="table" tableValues=".02 .28 .9"/>'
+        '<feFuncB type="table" tableValues=".1 .85 1"/></feComponentTransfer></filter>'
+        f'<linearGradient id="bar"><stop offset="0" stop-color="{VIOLETA}"/><stop offset="1" stop-color="{MAGENTA}"/></linearGradient>')
     t.css.append(
-        ".holo{animation:holo 7s ease-in-out infinite}"
-        "@keyframes holo{0%{transform:translateX(-260px) skewX(-18deg)}55%,100%{transform:translateX(900px) skewX(-18deg)}}"
-        ".gira{transform-box:fill-box;transform-origin:center;animation:gira 24s linear infinite}"
-        "@keyframes gira{to{transform:rotate(360deg)}}" + CSS_VIVO
-    )
-    base(t, 22, "url(#fundo)")
-    for k in range(12):
-        pts = " ".join(f"{x},{70 + k * 24 + 9 * math.sin(x / 38 + k * .9):.1f}" for x in range(0, 604, 8))
-        t.add(f'<polyline points="{pts}" fill="none" stroke="{TEXTO}" stroke-opacity=".035" stroke-width="1"/>')
-    t.add('<rect class="holo" x="0" y="-40" width="170" height="440" fill="url(#holo)"/>')
+        "@keyframes barra{0%{transform:scaleX(0);opacity:1}16%,94%{transform:scaleX(1);opacity:1}100%{transform:scaleX(1);opacity:0}}"
+        ".barra{transform-box:fill-box;transform-origin:0 50%;animation:barra 8s cubic-bezier(.2,.8,.2,1) infinite}"
+        "@keyframes ponta{0%,14%{opacity:0}18%,94%{opacity:1}100%{opacity:0}}.ponta{opacity:0;animation:ponta 8s linear infinite}"
+        "@keyframes risco{0%{stroke-dashoffset:22}25%,100%{stroke-dashoffset:-100}}"
+        "@keyframes vivo{50%{opacity:.25}}.vivo{animation:vivo 2.2s ease-in-out infinite}"
+        "@keyframes varre{0%{transform:translateY(-60px)}60%,100%{transform:translateY(240px)}}")
+    t.add(f'<rect width="{W}" height="{H}" fill="{PRETO}"/>', f'<path d="{papel}" fill="{PAPEL}"/>')
+    t.add('<g clip-path="url(#papel)">' + t.t(520, 318, "五", 300, "kanji", VIOLETA, anchor="middle", extra='opacity=".09"') + '</g>')
 
-    t.txt(40, 56, "HUNTER LICENSE", 20, 700, OURO, ls=5)
-    t.txt(506, 56, "Nº 0405", 14, 700, OURO, anchor="end", extra='opacity=".85"')
-    hexa = lambda cx, cy, r, rot=0: " ".join(
-        f"{cx + r * math.cos(math.radians(60 * i + rot)):.1f},{cy + r * math.sin(math.radians(60 * i + rot)):.1f}" for i in range(6))
-    t.add(f'<g class="gira"><polygon points="{hexa(546, 50, 20, 30)}" fill="none" stroke="{OURO}" stroke-width="1.8"/>'
-          f'<polygon points="{hexa(546, 50, 11)}" fill="none" stroke="{OURO}" stroke-width="1.2" opacity=".7"/></g>'
-          f'<circle cx="546" cy="50" r="2.6" fill="{OURO}"/>',
-          f'<line x1="40" y1="74" x2="560" y2="74" stroke="{OURO}" stroke-opacity=".35"/>')
-
-    t.add(f'<rect x="40" y="96" width="136" height="172" rx="14" fill="{BG0}"/>', '<g clip-path="url(#foto)">')
+    # registro, no claro
+    t.add('<g clip-path="url(#foto)">', f'<rect x="60" y="60" width="170" height="220" fill="{TINTA}"/>')
     if foto:
-        t.add(f'<image href="{foto}" x="22" y="96" width="172" height="172" preserveAspectRatio="xMidYMid slice"/>')
+        t.add(f'<image href="{foto}" x="35" y="60" width="220" height="220" preserveAspectRatio="xMidYMid slice" filter="url(#duo)"/>')
     else:
-        t.add('<circle cx="108" cy="166" r="30" fill="url(#pessoa)"/>',
-              '<path d="M48 272c4-40 28-62 60-62s56 22 60 62z" fill="url(#pessoa)"/>')
-    t.add('</g>', f'<rect x="40" y="96" width="136" height="172" rx="14" fill="none" stroke="{OURO}" stroke-opacity=".35" stroke-width="1.5"/>')
-
-    campos = [(200, 112, "NOME", "José I. Pissolato Neto", TEXTO),
-              (200, 168, "CLASSE", "Hunter de Código", TEXTO),
-              (200, 224, "TIPO DE NEN", "Reforço", ACENTO), (380, 224, "EMITIDA EM", "20.05.2019", TEXTO),
-              (200, 280, "ORIGEM", "Brasil", TEXTO)]
-    for x, y, rot, val, cor in campos:
-        t.txt(x, y, rot, 12, 700, SUAVE, ls=2, extra='opacity=".75"')
-        t.txt(x, y + 24, val, 19, 700, cor)
-    t.txt(380, 280, "ESTADO", 12, 700, SUAVE, ls=2, extra='opacity=".75"')
-    t.add(f'<circle class="vivo" cx="386" cy="298" r="5" fill="{ACENTO}"/>')
-    t.txt(398, 304, "ativa", 19, 700, TEXTO)
-
-    x = 40
-    while x < 176:
+        t.txt(145, 220, "五", 110, "kanji", VIOLETA, anchor="middle")
+    t.add(f'<rect style="animation:varre 5s ease-in-out infinite" x="60" y="60" width="170" height="50" fill="{LILAS}" opacity=".25"/></g>',
+          f'<path d="{quadro}" fill="none" stroke="{TINTA}" stroke-width="2"/>')
+    x = 262
+    t.txt(x, 80, "五番隊", 18, "kanji", VIOLETA, ls=4)
+    t.txt(x + 74, 79, "REGISTRO", 13, "forte", TINTA_SUAVE, ls=4)
+    nome = "José I. Pissolato Neto"
+    lim = D0 + (D1 - D0) * 128 / H - 24 - x
+    t.txt(x, 128, nome, min(30, round(lim / largura(nome, 1, "corte"))), "corte", TINTA)
+    for cx, cy, rot, val in [(x, 178, "CLASSE", "Dev full-stack"), (x + 190, 178, "DESDE", "20.05.2019"), (x, 236, "ORIGEM", "Brasil")]:
+        t.txt(cx, cy, rot, 12, "forte", TINTA_SUAVE, ls=3)
+        t.txt(cx, cy + 25, val, 19, "forte", TINTA)
+    t.txt(x + 190, 236, "ESTADO", 12, "forte", TINTA_SUAVE, ls=3)
+    t.add(f'<path class="vivo" d="{cruz(x + 197, 254, 8, 10, 2)}" fill="{MAGENTA}"/>')
+    t.txt(x + 214, 261, "ativo", 19, "forte", TINTA)
+    bx = 60
+    while bx < 228:
         w = rnd.choice([1, 1, 2, 3])
-        t.add(f'<rect x="{x}" y="288" width="{w}" height="30" fill="{SUAVE}" opacity=".7"/>')
-        x += w + rnd.choice([1, 2, 2, 3])
-    t.txt(40, 340, "github.com/NetoPissolato", 12, 400, APAGADO)
-    t.txt(560, 340, "acesso a 90% dos países", 12, 400, APAGADO, anchor="end")
-    fechar(t, 22, OURO, .45)
+        t.add(f'<rect x="{bx}" y="294" width="{w}" height="22" fill="{TINTA}" opacity=".8"/>')
+        bx += w + rnd.choice([1, 2, 2, 3])
+    t.txt(x, 312, "github.com/NetoPissolato", 13, "mono", TINTA_SUAVE)
+
+    # o corte
+    t.add(f'<path d="M{D0} 0L{D1} {H}" stroke="{MAGENTA}" stroke-width="3"/>',
+          f'<path d="M{D0} 0L{D1} {H}" stroke="#fff" stroke-width="3" pathLength="100" stroke-dasharray="22 78" '
+          'style="animation:risco 5s cubic-bezier(.6,0,.3,1) infinite"/>')
+
+    # habilidades, no escuro
+    x = 740
+    t.txt(x, 70, "HABILIDADES", 26, "corte", TEXTO, ls=5)
+    t.txt(x + largura("HABILIDADES", 26, "corte", 5) + 12, 69, "霊圧", 22, "kanji", LILAS, ls=3)
+    b0, b1 = 910, 1140
+    for i, (nome, det, v) in enumerate(HABILIDADES):
+        y = 116 + i * 38
+        t.txt(x, y, nome, 14, "forte", LILAS if i == 0 else TEXTO, ls=1)
+        t.txt(x, y + 16, det, 12, "mono", SUAVE)
+        fim = round(b0 + (b1 - b0) * v)
+        atraso = f'style="animation-delay:{i * .15:.2f}s"'
+        t.add(f'<rect x="{b0}" y="{y - 3}" width="{b1 - b0}" height="2" fill="{LINHA}"/>',
+              f'<rect class="barra" {atraso} x="{b0}" y="{y - 5}" width="{fim - b0}" height="6" fill="url(#bar)"/>',
+              f'<path class="ponta" {atraso} d="{cruz(fim, y - 2, 9, 9, 1.8)}" fill="#fff"/>')
     return t
 
 
-# ---------------------------------------------------------------- teste da agua
-NEN = [  # (tipo, habilidade, nivel) no sentido horario a partir do topo, como no hexagono do anime
-    ("REFORÇO", "backend · Python", .95),
-    ("TRANSFORMAÇÃO", "front · Next.js", .72),
-    ("MATERIALIZAÇÃO", "desktop · C++", .85),
-    ("ESPECIALIZAÇÃO", "IA · MCP", .78),
-    ("MANIPULAÇÃO", "bots · automação", .9),
-    ("EMISSÃO", "tempo real · WebRTC", .8),
-]
+# ---------------------------------------------------------------- projetos
+def asa():
+    """Meia borboleta da marca AIZEN (metade esquerda), nas cores daqui."""
+    return (f'<path d="M234 240Q144 190 62 100Q98 180 102 262L232 258Z" fill="{VIOLETA}"/>'
+            '<path d="M234 240Q144 190 62 100L168 262L232 258Z" fill="#b58aff"/>'
+            '<path d="M232 272Q172 266 118 294Q158 352 170 434L236 294Z" fill="#5a22c9"/>'
+            f'<path d="M232 272Q172 266 118 294L206 352L236 294Z" fill="{VIOLETA}"/>')
 
 
-def nen():
-    t = Tela(600, 360, "Teste da água: tipo de Nen",
-             "Hexágono do Nen usado como mapa de habilidades. Reforço é backend, Transformação é front-end, "
-             "Materialização é desktop, Especialização é IA, Manipulação é bots, Emissão é tempo real. "
-             "No copo, a água sobe e transborda: resultado Reforço.")
-    cx, cy, R = 300, 214, 94
-    t.defs.append(
-        f'<radialGradient id="fundo" cx="50%" cy="58%" r="70%"><stop offset="0" stop-color="{BG2}"/>'
-        f'<stop offset="1" stop-color="{BG0}"/></radialGradient>'
-        f'<clipPath id="copo"><path d="M{cx - 19} {cy - 24}h38l-4 48h-30z"/></clipPath>'
-        + FILTROS
-    )
-    t.css.append(
-        f".radar{{transform-box:view-box;transform-origin:{cx}px {cy}px;animation:radar 4s ease-in-out infinite}}"
-        "@keyframes radar{0%,100%{transform:scale(.96)}50%{transform:scale(1.03)}}"
-        ".agua{animation:agua 7s ease-in-out infinite}"
-        "@keyframes agua{0%{transform:translateY(30px)}55%,88%{transform:translateY(-3px)}100%{transform:translateY(30px)}}"
-        ".gota{animation:gota 7s ease-in infinite}"
-        "@keyframes gota{0%,55%{transform:translateY(0);opacity:0}58%{opacity:1}75%{transform:translateY(46px);opacity:0}"
-        "100%{opacity:0}}"
-    )
-    ang = [math.radians(-90 + 60 * i) for i in range(6)]
-    pt = lambda i, r: (cx + r * math.cos(ang[i]), cy + r * math.sin(ang[i]))
-    poly = lambda r: " ".join(f"{pt(i, r)[0]:.1f},{pt(i, r)[1]:.1f}" for i in range(6))
-
-    base(t, 22, "url(#fundo)")
-    t.txt(40, 50, "TESTE DA ÁGUA", 20, 700, TEXTO, ls=4)
-    t.add(f'<text x="560" y="50" font-size="14" font-weight="700" text-anchor="end" fill="{SUAVE}">'
-          f'resultado: <tspan fill="{ACENTO}">REFORÇO</tspan></text>')
-    t.usa("resultado: REFORÇO", 700)
-    for k in (1 / 3, 2 / 3, 1):
-        t.add(f'<polygon points="{poly(R * k)}" fill="none" stroke="{LINHA}" stroke-width="{1.6 if k == 1 else 1}"/>')
-    for i in range(6):
-        x, y = pt(i, R)
-        t.add(f'<line x1="{cx}" y1="{cy}" x2="{x:.1f}" y2="{y:.1f}" stroke="{LINHA}"/>')
-
-    valores = " ".join(f"{pt(i, R * n)[0]:.1f},{pt(i, R * n)[1]:.1f}" for i, (_, _, n) in enumerate(NEN))
-    t.add('<g class="radar">',
-          f'<polygon points="{valores}" fill="{ACENTO}" fill-opacity=".12" filter="url(#nevoa-p)"/>',
-          f'<polygon points="{valores}" fill="{ACENTO}" fill-opacity=".1" stroke="{ACENTO}" stroke-width="1.8" stroke-linejoin="round"/>',
-          *[f'<circle cx="{pt(i, R * n)[0]:.1f}" cy="{pt(i, R * n)[1]:.1f}" r="{5 if i == 0 else 3.5}" '
-            f'fill="{BRASA if i == 0 else ACENTO}"/>' for i, (_, _, n) in enumerate(NEN)],
-          '</g>')
-    for i, (tipo, hab, _) in enumerate(NEN):
-        x, y = pt(i, R)
-        cor = ACENTO if i == 0 else TEXTO
-        if i == 0:
-            t.txt(x, y - 30, tipo, 15, 700, cor, anchor="middle", ls=1)
-            t.txt(x, y - 13, hab, 13, 400, SUAVE, anchor="middle")
-        elif i == 3:
-            t.txt(x, y + 24, tipo, 15, 700, cor, anchor="middle", ls=1)
-            t.txt(x, y + 41, hab, 13, 400, SUAVE, anchor="middle")
-        else:
-            dx = 14 if x > cx else -14
-            anc = "start" if x > cx else "end"
-            t.txt(x + dx, y - 3, tipo, 15, 700, cor, anchor=anc, ls=1)
-            t.txt(x + dx, y + 15, hab, 13, 400, SUAVE, anchor=anc)
-
-    # copo com folha: a agua sobe e transborda (sinal de Reforco)
-    t.add(f'<path d="M{cx - 19} {cy - 24}h38l-4 48h-30z" fill="{BG0}" fill-opacity=".85"/>',
-          '<g clip-path="url(#copo)"><g class="agua">',
-          f'<rect x="{cx - 24}" y="{cy - 24}" width="48" height="60" fill="{AGUA}" fill-opacity=".4"/>',
-          f'<rect x="{cx - 24}" y="{cy - 24}" width="48" height="2" fill="#d8ecff" fill-opacity=".9"/>',
-          '</g></g>',
-          f'<g class="agua"><ellipse cx="{cx + 3}" cy="{cy - 26}" rx="8" ry="3" fill="{GRAMA}" '
-          f'transform="rotate(-14 {cx + 3} {cy - 26})"/></g>',
-          f'<path d="M{cx - 19} {cy - 24}l4 48h30l4-48" fill="none" stroke="{TEXTO}" stroke-opacity=".6" stroke-width="2" '
-          f'stroke-linejoin="round"/>',
-          f'<circle class="gota" cx="{cx - 21}" cy="{cy - 22}" r="2.4" fill="{AGUA}"/>',
-          f'<circle class="gota" style="animation-delay:.5s" cx="{cx + 21}" cy="{cy - 22}" r="2.4" fill="{AGUA}"/>')
-    fechar(t)
+def destaque():
+    rnd = random.Random(2)
+    H = 340
+    t = Tela(W, H, "Projeto 1: AIZEN",
+             "Projeto em destaque, número um. AIZEN: sua turma numa sala só, com call, salas 3D com telão pra assistir junto "
+             "e jogos com os amigos. TypeScript, React, Three.js, LiveKit e C++.")
+    e, ix, iy = 1.1, 470, -50  # olhar.webp: 736x414
+    d = faixa_forma(t, 0)
+    mascara_x(t, "some", 500, 760)
+    brilho(t, "mag", MAGENTA)
+    grad_num(t)
+    t.defs.append(f'<linearGradient id="nome" x1="0" y1="0" x2="0" y2="1"><stop offset=".3" stop-color="#fff"/><stop offset="1" stop-color="{LILAS}"/></linearGradient>')
+    t.css.append("@keyframes arde{0%,100%{opacity:.25;transform:scale(.85)}45%{opacity:.85;transform:scale(1.1)}70%{opacity:.95;transform:scale(1.05)}}"
+                 ".a{transform-box:fill-box;transform-origin:center;mix-blend-mode:screen;animation:arde 4.5s ease-in-out infinite}"
+                 "@keyframes asa{0%,100%{transform:scaleX(1)}50%{transform:scaleX(.72)}}.asa{transform-origin:256px 0;animation:asa 3.6s ease-in-out infinite}"
+                 "@keyframes zoom{0%,100%{transform:scale(1)}50%{transform:scale(1.04)}}"
+                 ".z{transform-box:fill-box;transform-origin:60% 50%;animation:zoom 12s ease-in-out infinite}")
+    t.add('<g clip-path="url(#forma)">', f'<rect width="{W}" height="{H}" fill="{PRETO}"/>',
+          f'<g mask="url(#some)"><image class="z" href="{imagem("olhar.webp")}" x="{ix}" y="{iy}" width="{736 * e:.0f}" height="{414 * e:.0f}"/></g>')
+    for cx, cy, rx, ry, atraso in [(583, 305, 190, 60, 0), (583, 305, 46, 170, 0), (290, 290, 130, 130, 2)]:
+        t.add(f'<ellipse class="a" style="animation-delay:-{atraso}s" cx="{ix + cx * e:.0f}" cy="{iy + cy * e:.0f}" '
+              f'rx="{rx}" ry="{ry}" fill="url(#mag)"/>')
+    brasas(t, rnd, 18, 620, 1190)
+    t.txt(126, 236, NUM[0], 150, "kanji", "url(#n)", anchor="middle", extra='style="animation:resp 5s ease-in-out infinite"')
+    t.add(f'<path d="M232 50V290" stroke="{LINHA}" stroke-width="2"/>')
+    x = 268
+    t.txt(x, 72, "PROJETO EM DESTAQUE", 14, "forte", LILAS, ls=4)
+    t.add(f'<g transform="translate({x - 8} 84) scale(.17)"><g class="asa">{asa()}<g transform="translate(512 0) scale(-1 1)">{asa()}</g></g>'
+          f'<path d="M250 242C242 208 226 182 204 164M262 242C270 208 286 182 308 164" fill="none" stroke="{LILAS}" stroke-width="8" stroke-linecap="round"/>'
+          f'<path d="M256 286C263 306 263 338 256 362C249 338 249 306 256 286Z" fill="{LILAS}"/><circle cx="256" cy="264" r="19" fill="#fff"/></g>')
+    t.txt(x + 92, 160, "AIZEN", 80, "corte", "url(#nome)", ls=4)
+    for i, l in enumerate(quebrar("Sua turma numa sala só: call, salas 3D com telão e jogos com os amigos.", 19, 480)):
+        t.txt(x, 206 + i * 28, l, 19, "mono", "#d9cdea")
+    t.txt(x, 270, "TypeScript · React · Three.js · LiveKit · C++", 15, "mono", LILAS)
+    t.add(f'<path d="M{x} 288H{x + 240}V314L{x + 228} 326H{x}Z" fill="{VIOLETA}" fill-opacity=".3" stroke="{LILAS}" stroke-width="1.5"/>')
+    t.txt(x + 120, 313, "aizenlive.online →", 16, "forte", "#fff", anchor="middle")
+    t.add('</g>')
+    luz_na_borda(t, d, 9)
     return t
 
 
-# ---------------------------------------------------------------- arcos
-ICONES = {
-    "memoria": 'M-12 -10a5 5 0 1 0 0.1 0M12 -10a5 5 0 1 0 0.1 0M0 11a5 5 0 1 0 0.1 0M-8 -7L-3 7M8 -7L3 7M-7 -10H7',
-    "carro": 'M-19 6v-6l5 -9h20l7 9h6v6zM-11 6a4 4 0 1 0 0.1 0M11 6a4 4 0 1 0 0.1 0',
-}
-
-
-def chips(t, x0, y, itens, tam, limite):
-    x = x0
-    for c in itens:
-        w = largura(c, tam) + tam * 2
-        if x + w > limite:
-            x, y = x0, y + tam * 2.8
-        t.add(f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{tam * 2.1:.1f}" rx="{tam * 1.05:.1f}" '
-              f'fill="{BG0}" stroke="{LINHA}"/>')
-        t.txt(x + tam, y + tam * 1.42, c, tam, 400, CLARO)
-        x += w + 10
-    return y
-
-
-def borda_corrente(t, rx, dur):
-    t.defs.append(f'<linearGradient id="borda" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{BRASA}"/>'
-                  f'<stop offset="1" stop-color="{ACENTO}"/></linearGradient>')
-    t.css.append(f".corre{{animation:corre {dur}s linear infinite}}@keyframes corre{{to{{stroke-dashoffset:-100}}}}")
-    t.add(f'<rect class="corre" x=".75" y=".75" width="{t.w - 1.5}" height="{t.h - 1.5}" rx="{rx}" fill="none" '
-          f'stroke="url(#borda)" stroke-width="1.5" pathLength="100" stroke-dasharray="8 92" stroke-linecap="round" opacity=".85"/>')
-
-
-def arco_destaque():
-    rnd = random.Random(1)
-    t = Tela(1200, 270, "Arco 01: Spacercord",
-             "Projeto em destaque. Spacercord: compartilhe a tela com os amigos escolhendo exatamente quais "
-             "programas levam áudio junto. Electron, C++ nativo, WebRTC e LiveKit. Versão 0.21.1.")
-    t.defs.append(
-        f'<linearGradient id="fundo" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{BG2}"/>'
-        f'<stop offset="1" stop-color="{BG0}"/></linearGradient>'
-        + FILTROS
-    )
-    t.css.append(CSS_VIVO + ".barra{transform-box:fill-box;transform-origin:50% 100%;animation:barra 1.2s ease-in-out infinite alternate}"
-                 "@keyframes barra{from{transform:scaleY(.15)}to{transform:scaleY(1)}}")
-    base(t, 22, "url(#fundo)")
-
-    # marca do Spacercord num circulo com anel ambar
-    t.add(f'<circle cx="130" cy="135" r="86" fill="{ACENTO}" filter="url(#nevoa)" opacity=".12"/>',
-          f'<circle cx="130" cy="135" r="72" fill="{BG0}" stroke="{ACENTO}" stroke-opacity=".6" stroke-width="2"/>',
-          f'<image href="{imagem("spacercord.png")}" x="82" y="97" width="96" height="75"/>')
-
-    t.txt(250, 68, "ARCO 01 · PROJETO EM DESTAQUE", 13, 700, ACENTO, ls=3)
-    t.txt(250, 108, "SPACERCORD", 36, 700, TEXTO, ls=1)
-    for i, linha in enumerate(quebrar("Compartilhe a tela com os amigos escolhendo exatamente quais programas levam áudio junto.", 18, 560)):
-        t.txt(250, 146 + i * 26, linha, 18, 400, SUAVE)
-    chips(t, 250, 196, ["Electron", "C++ nativo", "WebRTC", "LiveKit", "Node.js"], 14, 840)
-
-    # equalizador: um canal de audio por programa
-    x0, chao = 900, 150
-    for i in range(16):
-        h = rnd.uniform(30, 90)
-        t.add(f'<rect class="barra" style="animation-delay:-{rnd.uniform(0, 1.2):.2f}s;animation-duration:{rnd.uniform(.6, 1.4):.2f}s" '
-              f'x="{x0 + i * 16}" y="{chao - h:.0f}" width="9" height="{h:.0f}" rx="3" '
-              f'fill="{ACENTO if i % 4 else BRASA}" opacity="{.35 + (i % 4) * .15:.2f}"/>')
-    t.add(f'<rect x="900" y="176" width="252" height="48" rx="14" fill="{ACENTO}" fill-opacity=".1" stroke="{ACENTO}" stroke-opacity=".7"/>')
-    t.txt(1026, 207, "baixar a v0.21.1 →", 16, 700, BRASA, anchor="middle")
-    borda_corrente(t, 22, 9)
-    fechar(t)
+def faixa(i, lado, nome, kanji, texto, pilha, estado, link=False):
+    rnd = random.Random(30 + i)
+    H = 200
+    t = Tela(W, H, f"Projeto {i + 1}: {nome}", f"{texto} {pilha.replace(' · ', ', ')}. {estado}.")
+    d = faixa_forma(t, lado)
+    grad_num(t)
+    a, b = ("0", "1") if lado == 0 else ("1", "0")
+    t.defs.append(f'<linearGradient id="f" x1="{a}" y1="0" x2="{b}" y2="0"><stop offset="0" stop-color="#180d2b"/><stop offset=".7" stop-color="{PRETO}"/></linearGradient>'
+                  '<linearGradient id="l"><stop offset="0" stop-color="#fff" stop-opacity="0"/>'
+                  f'<stop offset=".5" stop-color="{LILAS}" stop-opacity=".22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>')
+    ida = (-300, 1500) if lado == 0 else (1500, -300)
+    t.css.append(f"@keyframes lam{{0%{{transform:translateX({ida[0]}px)}}35%,100%{{transform:translateX({ida[1]}px)}}}}.lam{{transform:translateX({ida[0]}px)}}"
+                 "@keyframes vivo{50%{opacity:.25}}.vivo{animation:vivo 2.2s ease-in-out infinite}"
+                 "@keyframes desce{0%{stroke-dashoffset:30}40%,100%{stroke-dashoffset:-100}}")
+    t.add('<g clip-path="url(#forma)">', f'<rect width="{W}" height="{H}" fill="url(#f)"/>')
+    t.txt(W - 190 if lado == 0 else 190, 182, kanji, 180, "kanji", VIOLETA, anchor="middle", extra='opacity=".12"')
+    t.add(f'<g class="lam" style="animation:lam 9s ease-in -{rnd.uniform(0, 9):.1f}s infinite"><path d="M60 0H140L20 200H-60Z" fill="url(#l)"/></g>')
+    t.txt(126 if lado == 0 else W - 126, 150, NUM[i], 120, "kanji", "url(#n)", anchor="middle",
+          extra=f'style="animation:resp 5s ease-in-out -{i}s infinite"')
+    lx = 232 if lado == 0 else W - 232
+    t.add(f'<path d="M{lx} 40V160" stroke="{LINHA}" stroke-width="2"/>',
+          f'<path d="M{lx} 40V160" stroke="{MAGENTA}" stroke-width="2" pathLength="100" stroke-dasharray="30 70" '
+          f'style="animation:desce 4s ease-in-out -{i * .7:.1f}s infinite"/>')
+    tx = 268 if lado == 0 else W - 268
+    anc = None if lado == 0 else "end"
+    t.txt(tx, 74, nome, 38, "corte", TEXTO, anchor=anc, ls=1)
+    for j, l in enumerate(quebrar(texto, 17, 620)):
+        t.txt(tx, 108 + j * 24, l, 17, "mono", "#d0c2e4", anchor=anc)
+    t.txt(tx, 168, pilha, 14, "mono", LILAS, anchor=anc)
+    f, cor = ("forte", "#fff") if link else ("mono", SUAVE)
+    larg = largura(estado, 15, f)
+    ex, cx = (W - 90, W - 90 - larg - 16) if lado == 0 else (90, 76)
+    t.add(f'<path class="vivo" d="{cruz(round(cx), 163, 8, 10, 2)}" fill="{MAGENTA}"/>')
+    t.txt(ex, 168, estado, 15, f, cor, anchor="end" if lado == 0 else None)
+    t.add('</g>')
+    luz_na_borda(t, d, 9, i * 2)
     return t
 
 
-def arco(n, titulo, texto, itens, estado, icone):
-    t = Tela(600, 290, f"Arco {n:02d}: {titulo}", texto)
-    t.defs.append(f'<linearGradient id="fundo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{BG2}"/>'
-                  f'<stop offset="1" stop-color="{BG0}"/></linearGradient>')
-    t.css.append(CSS_VIVO)
-    base(t, 22, "url(#fundo)")
-    t.txt(572, 118, f"{n:02d}", 120, 700, TEXTO, anchor="end", extra='opacity=".04"')
-    t.add(f'<rect x="36" y="36" width="64" height="64" rx="18" fill="{BG0}" stroke="{LINHA}"/>',
-          f'<path transform="translate(68 68) scale(1.25)" d="{ICONES[icone]}" fill="none" stroke="{ACENTO}" stroke-width="2" '
-          f'stroke-linecap="round" stroke-linejoin="round"/>')
-    t.txt(120, 60, f"ARCO {n:02d}", 14, 700, ACENTO, ls=3)
-    t.txt(120, 92, titulo, 28, 700, TEXTO)
-    for i, linha in enumerate(quebrar(texto, 19, 528)):
-        t.txt(36, 144 + i * 27, linha, 19, 400, SUAVE)
-    chips(t, 36, 190, itens, 15, 564)
-    t.add(f'<circle class="vivo" cx="42" cy="258" r="5" fill="{ACENTO}"/>')
-    t.txt(56, 264, estado, 16, 400, SUAVE)
-    borda_corrente(t, 22, 7 + n)
-    fechar(t)
-    return t
-
-
-def titulo_secao(texto, sub):
-    t = Tela(1200, 64, texto, sub)
-    t.defs.append(f'<linearGradient id="some" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="{CINZA}" stop-opacity=".5"/>'
-                  f'<stop offset="1" stop-color="{CINZA}" stop-opacity="0"/></linearGradient>')
-    t.add(f'<rect x="2" y="18" width="5" height="26" rx="2.5" fill="{ACENTO}"/>')
-    t.txt(20, 40, texto, 26, 700, CINZA, ls=6)
-    x = 20 + largura(texto, 26, 6) + 16
-    t.txt(x, 40, sub, 15, 400, CINZA)
-    x += largura(sub, 15) + 20
-    t.add(f'<rect x="{x:.0f}" y="34" width="{1196 - x:.0f}" height="2" fill="url(#some)"/>')
-    return t
-
-
-# ---------------------------------------------------------------- floresta
+# ---------------------------------------------------------------- anel de contribuicoes
 MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
 
 
@@ -562,13 +336,12 @@ def contribuicoes():
          "variables": {"u": USUARIO}}
     req = urllib.request.Request("https://api.github.com/graphql", data=json.dumps(q).encode(),
                                  headers={"Authorization": f"bearer {token}", "Content-Type": "application/json",
-                                          "User-Agent": "perfil-hunter"})
+                                          "User-Agent": "perfil-svg"})
     with urllib.request.urlopen(req, timeout=30) as r:
         d = json.load(r)
     cal = d["data"]["user"]["contributionsCollection"]["contributionCalendar"]
-    dias = [(date.fromisoformat(x["date"]), x["contributionCount"])
-            for w in cal["weeks"] for x in w["contributionDays"]]
-    return cal["totalContributions"], dias
+    return cal["totalContributions"], [(date.fromisoformat(x["date"]), x["contributionCount"])
+                                       for w in cal["weeks"] for x in w["contributionDays"]]
 
 
 def sequencias(dias):
@@ -585,148 +358,127 @@ def sequencias(dias):
     return atual, recorde
 
 
-BRILHO = ' filter="url(#brilho)"'
-
-
-def floresta(total, dias):
+def anel(total, dias):
     rnd = random.Random(7)
     atual, recorde = sequencias(dias)
     melhor = max(dias, key=lambda d: d[1])
-    W, H, chao = 1200, 340, 290
-    t = Tela(W, H, "Treino diário: contribuições do último ano",
-             f"Gon pescando ao lado do gráfico. {total} contribuições no último ano, sequência atual de {atual} dias, "
-             f"recorde de {recorde}. Cada folha de capim é um dia; quanto mais contribuições, mais alta a folha.")
-    # imagem espelhada 884x491, ocupa a esquerda e some antes do grafico
-    ih = H
-    iw = 884 * ih / 491
+    H = 560
+    C = (860, 276)
+    R0, RD = 148, 252  # onde os tracos nascem; o anel pontilhado de fora
+    t = Tela(W, H, "Reiatsu: contribuições do último ano",
+             f"Anel de um ano em volta da lua cheia com a cerejeira roxa, um traço por dia a partir do topo, em sentido horário. "
+             f"{total} contribuições no último ano, sequência atual de {atual} dias, recorde de {recorde}.")
+    d = forma(t, [(0, 0), (W, 0), (W, H), (0, H - 34)])
+    e = 1.6
+    ix, iy = C[0] - 305 * e, C[1] - 150 * e  # lua.webp: 736x414, lua em (305, 150)
+    a0 = math.radians(-40)
+    p0 = (C[0] + (RD - 6) * math.cos(a0), C[1] + (RD - 6) * math.sin(a0))
+    p1 = (C[0] + RD - 6, C[1])
     t.defs.append(
-        f'<linearGradient id="ceu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{BG0}"/>'
-        f'<stop offset="1" stop-color="{BG2}"/></linearGradient>'
-        f'<linearGradient id="chao" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{BG1}"/>'
-        f'<stop offset="1" stop-color="{BG0}"/></linearGradient>'
-        f'<linearGradient id="some" gradientUnits="userSpaceOnUse" x1="{iw - 380:.0f}" y1="0" x2="{iw:.0f}" y2="0">'
-        '<stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>'
-        f'<mask id="mascara"><rect width="{W}" height="{H}" fill="url(#some)"/></mask>'
-        + "".join(
-            f'<linearGradient id="f{i}" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="{GRAMA_ESC}"/>'
-            f'<stop offset="1" stop-color="{c}"/></linearGradient>' for i, c in enumerate([GRAMA_ESC, GRAMA, GRAMA_CLARA]))
-        + FILTROS
-    )
-    t.css.append(
-        CSS_BALANCA
-        + ".brilha{animation:brilha 3s ease-in-out infinite}@keyframes brilha{50%{opacity:.25}}"
-        ".vaga{animation:vaga 9s ease-in-out infinite}"
-        "@keyframes vaga{0%,100%{transform:translate(0,0);opacity:.2}30%{opacity:1}50%{transform:translate(18px,-14px)}"
-        "70%{opacity:.9}80%{transform:translate(-10px,-24px)}}"
-        ".faisca{animation:faisca 3.5s ease-out infinite}"
-        "@keyframes faisca{0%{transform:translateY(0);opacity:0}20%{opacity:1}100%{transform:translateY(-40px);opacity:0}}"
-    )
-    base(t, 22, "url(#ceu)")
-    for _ in range(60):
-        t.add(f'<circle class="brilha" style="animation-delay:-{rnd.uniform(0, 3):.1f}s" cx="{rnd.uniform(560, 1200):.0f}" '
-              f'cy="{rnd.uniform(8, 200):.0f}" r="{rnd.uniform(.5, 1.3):.1f}" fill="{TEXTO}" opacity=".55"/>')
-    t.add(f'<image href="{imagem("gon-pescando.webp")}" x="0" y="0" width="{iw:.0f}" height="{ih}" '
-          f'preserveAspectRatio="xMinYMid slice" mask="url(#mascara)"/>',
-          f'<rect width="{iw:.0f}" height="{ih}" fill="{BG0}" opacity=".18" mask="url(#mascara)"/>')
+        f'<clipPath id="lua"><circle cx="{C[0]}" cy="{C[1]}" r="128"/></clipPath>'
+        f'<radialGradient id="borda" cx="{C[0]}" cy="{C[1]}" r="128" gradientUnits="userSpaceOnUse"><stop offset=".72" stop-color="{PRETO}" stop-opacity="0"/>'
+        f'<stop offset="1" stop-color="{PRETO}" stop-opacity=".85"/></radialGradient>'
+        f'<radialGradient id="raio" cx="{C[0]}" cy="{C[1]}" r="{RD}" gradientUnits="userSpaceOnUse"><stop offset=".58" stop-color="{VIOLETA}"/>'
+        f'<stop offset=".82" stop-color="{MAGENTA}"/><stop offset="1" stop-color="#fff"/></radialGradient>'
+        f'<linearGradient id="cunha" gradientUnits="userSpaceOnUse" x1="{p0[0]:.0f}" y1="{p0[1]:.0f}" x2="{p1[0]:.0f}" y2="{p1[1]:.0f}">'
+        f'<stop offset="0" stop-color="{MAGENTA}" stop-opacity="0"/><stop offset="1" stop-color="{MAGENTA}" stop-opacity=".22"/></linearGradient>'
+        f'<linearGradient id="noite" x1="0" y1="0" x2="1" y2="0"><stop offset=".3" stop-color="{PRETO}"/><stop offset="1" stop-color="#0c0a22"/></linearGradient>')
+    o = f"transform-box:view-box;transform-origin:{C[0]}px {C[1]}px"
+    t.css.append(f"@keyframes gira{{to{{transform:rotate(360deg)}}}}.gira{{{o};animation:gira 90s linear infinite}}"
+                 f".varre{{{o};mix-blend-mode:screen;animation:gira 7s linear infinite}}"
+                 "@keyframes brilha{0%,100%{opacity:.55}50%{opacity:1}}.t{animation:brilha 2.4s ease-in-out infinite}"
+                 "@keyframes zoom{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}"
+                 f".z{{{o};animation:zoom 14s ease-in-out infinite}}")
+    t.add('<g clip-path="url(#forma)">', f'<rect width="{W}" height="{H}" fill="url(#noite)"/>',
+          f'<g clip-path="url(#lua)"><image class="z" href="{imagem("lua.webp")}" x="{ix:.0f}" y="{iy:.0f}" width="{736 * e:.0f}" height="{414 * e:.0f}"/>'
+          f'<circle cx="{C[0]}" cy="{C[1]}" r="128" fill="url(#borda)"/></g>',
+          f'<circle cx="{C[0]}" cy="{C[1]}" r="139" fill="none" stroke="{LILAS}" stroke-opacity=".4"/>',
+          f'<circle class="gira" cx="{C[0]}" cy="{C[1]}" r="{RD}" fill="none" stroke="{LILAS}" stroke-opacity=".35" stroke-dasharray="2 7"/>',
+          f'<path class="varre" d="M{C[0]} {C[1]}L{p0[0]:.1f} {p0[1]:.1f}A{RD - 6} {RD - 6} 0 0 1 {p1[0]:.1f} {p1[1]:.1f}Z" fill="url(#cunha)"/>')
 
-    x0, x1 = 640, 1160
-    maximo = max(1, max(c for _, c in dias))
     n = len(dias)
-    passo = (x1 - x0) / max(1, n - 1)
-    folhas, altas = [], []
-    for i, (d, c) in enumerate(dias):
-        x = x0 + i * passo
-        dobra = rnd.uniform(-3, 3)
-        w = 1.1
-        if c:
-            k = math.sqrt(c / maximo)
-            h = 20 + 100 * k
-            g = 2 if k > .66 else 1 if k > .33 else 0
-            if k > .66:
-                altas.append((x + dobra, chao - h))
-        else:
-            h, g = rnd.uniform(4, 12), None
-        folhas.append((f"M{x - w:.1f} {chao}Q{x - w + dobra * .3:.1f} {chao - h * .5:.1f} {x + dobra:.1f} {chao - h:.1f}"
-                       f"Q{x + w + dobra * .3:.1f} {chao - h * .5:.1f} {x + w:.1f} {chao}Z", g))
-    for i in range(0, n, 24):
-        pedaco = folhas[i:i + 24]
-        mortas = "".join(p for p, g in pedaco if g is None)
-        vivas = {k: "".join(p for p, g in pedaco if g == k) for k in (0, 1, 2)}
-        t.add(f'<g class="balanca" style="animation-duration:{rnd.uniform(4.5, 7.5):.1f}s;animation-delay:-{rnd.uniform(0, 5):.1f}s">',
-              f'<path fill="#232a27" d="{mortas}"/>' if mortas else "",
-              *[f'<path fill="url(#f{k})" d="{p}"{BRILHO if k == 2 else ""}/>' for k, p in vivas.items() if p],
-              '</g>')
-    for x, y in altas:
-        t.add(f'<circle class="faisca" style="animation-delay:-{rnd.uniform(0, 3.5):.1f}s" cx="{x:.1f}" cy="{y - 4:.1f}" r="2" fill="{VAGALUME}"/>')
-    for _ in range(9):
-        t.add(f'<circle class="vaga" style="animation-delay:-{rnd.uniform(0, 9):.1f}s;animation-duration:{rnd.uniform(7, 12):.1f}s" '
-              f'cx="{rnd.uniform(660, 1140):.0f}" cy="{rnd.uniform(190, 270):.0f}" r="2.2" fill="{VAGALUME}"{BRILHO}/>')
+    maximo = max(1, melhor[1])
+    vazios, cheios = [], []
+    for i, (dia, c) in enumerate(dias):
+        a = math.radians(-90 + 360 * i / n)
+        cs, sn = math.cos(a), math.sin(a)
+        fim = R0 + (14 + 82 * math.sqrt(c / maximo) if c else 6)
+        trecho = f"M{C[0] + R0 * cs:.1f} {C[1] + R0 * sn:.1f}L{C[0] + fim * cs:.1f} {C[1] + fim * sn:.1f}"
+        (cheios if c else vazios).append(trecho)
+        if dia.day == 1:
+            t.txt(C[0] + 266 * cs, C[1] + 266 * sn + 5, MESES[dia.month - 1], 13, "mono", APAGADO, anchor="middle")
+    t.add(f'<path d="{"".join(vazios)}" stroke="#4a3570" stroke-width="2"/>')
+    for trecho in cheios:
+        t.add(f'<path class="t" style="animation-delay:-{rnd.uniform(0, 2.4):.1f}s" d="{trecho}" stroke="url(#raio)" '
+              f'stroke-width="2.6" stroke-linecap="round"/>')
 
-    t.add(f'<rect x="{x0 - 20}" y="{chao}" width="{W - x0 + 20}" height="{H - chao}" fill="url(#chao)"/>',
-          f'<line x1="{x0 - 20}" y1="{chao}" x2="{W}" y2="{chao}" stroke="{LINHA}" stroke-width="1.5"/>')
-    for i, (d, _) in enumerate(dias):
-        if d.day == 1:
-            x = x0 + i * passo
-            t.add(f'<line x1="{x:.1f}" y1="{chao + 4}" x2="{x:.1f}" y2="{chao + 9}" stroke="{APAGADO}"/>')
-            t.txt(x + 3, chao + 22, MESES[d.month - 1], 12, 400, APAGADO)
-    t.txt(x1, H - 10, "cada folha é um dia", 11, 400, APAGADO, anchor="end")
-
-    t.txt(x0, 56, "TREINO DIÁRIO", 14, 700, ACENTO, ls=4)
+    x = 70
+    t.txt(x, 110, "REIATSU", 30, "corte", TEXTO, ls=6)
+    t.txt(x + largura("REIATSU", 30, "corte", 6) + 10, 109, "霊圧", 24, "kanji", LILAS, ls=3)
     num = str(total)
-    t.txt(x0, 108, num, 48, 700, TEXTO)
-    t.txt(x0 + largura(num, 48) + 14, 106, "contribuições no último ano", 17, 400, SUAVE)
-    dia_melhor = f"{melhor[0].day:02d}/{melhor[0].month:02d}"
-    t.txt(x0, 138, f"sequência atual {atual} · recorde {recorde} · melhor dia {melhor[1]} ({dia_melhor})", 14, 400, SUAVE)
-    fechar(t)
+    t.txt(x - 4, 268, num, 130, "corte", "#fff")
+    xt = x + largura(num, 130, "corte") + 18
+    t.txt(xt, 222, "contribuição" if total == 1 else "contribuições", 20, "mono", TEXTO)
+    t.txt(xt, 250, "no último ano", 20, "mono", SUAVE)
+    plural = lambda v: f"{v} dia" if v == 1 else f"{v} dias"
+    for j, l in enumerate([f"sequência atual: {plural(atual)}", f"recorde: {plural(recorde)}",
+                           f"melhor dia: {melhor[1]}, em {melhor[0]:%d/%m}"]):
+        t.txt(x, 322 + j * 28, l, 16, "mono", SUAVE)
+    t.txt(x, 470, "um traço por dia, do topo em sentido horário", 13, "mono", APAGADO)
+    petalas(t, rnd, 22, 300, 1400)
+    t.add('</g>')
+    luz_na_borda(t, d, 11)
     return t
 
 
 # ---------------------------------------------------------------- rodape
 def rodape():
-    t = Tela(1200, 240, "Valeu pela visita!", "Gon fazendo sinal de paz, aparecendo pela borda de baixo.")
-    t.defs.append(
-        f'<radialGradient id="fundo" cx="80%" cy="100%" r="70%"><stop offset="0" stop-color="#201c17"/>'
-        f'<stop offset="1" stop-color="{BG1}"/></radialGradient>' + FILTROS)
-    t.css.append(".espia{animation:espia 5s ease-in-out infinite}"
-                 "@keyframes espia{0%,100%{transform:translateY(8px)}50%{transform:translateY(0)}}")
-    base(t, 22, "url(#fundo)")
-    pontos(t)
-    # 620x383, corte reto embaixo encostado na borda
-    h = 226
-    w = 620 * h / 383
-    t.add(f'<ellipse cx="{1200 - 70 - w / 2:.0f}" cy="240" rx="260" ry="150" fill="{ACENTO}" filter="url(#nevoa)" opacity=".16"/>',
-          f'<g class="espia"><image href="{imagem("gon-paz.webp")}" x="{1200 - 70 - w:.0f}" y="{240 - h + 2}" '
-          f'width="{w:.0f}" height="{h}"/></g>')
-    t.txt(72, 98, "VALEU PELA VISITA!", 38, 700, TEXTO, ls=2)
-    t.txt(74, 136, "se curtiu algum projeto, deixa uma estrela", 18, 400, SUAVE)
-    t.add(f'<text x="74" y="186" font-size="14" font-weight="700" letter-spacing="3" fill="{ACENTO}">'
-          f'saisho wa guu · jan · ken<tspan fill="{APAGADO}" font-weight="400" letter-spacing="0">'
-          f' — até a próxima caçada</tspan></text>')
-    t.usa("saisho wa guu · jan · ken", 700)
-    t.usa(" — até a próxima caçada", 400)
-    fechar(t)
+    rnd = random.Random(9)
+    H = 250
+    t = Tela(W, H, "Valeu pela visita!",
+             "O olhar do Aizen numa faixa estreita que fecha e abre, e o kanji de fim. "
+             "Desde quando você achou que isso era só um README? Se curtiu algum projeto, deixa uma estrela.")
+    d = forma(t, [(0, 34), (W, 0), (W, H), (0, H)])
+    e, ix = 1.45, 80
+    iy = H / 2 - 186 * e  # olho do trono.webp em y=186
+    fecha = H / 2 - 26
+    mascara_x(t, "some", 420, 760)
+    t.css.append(f"@keyframes pc{{0%,91%,100%{{transform:translateY(-{fecha}px)}}94%,95%{{transform:translateY(0)}}}}"
+                 f"@keyframes pb{{0%,91%,100%{{transform:translateY({fecha}px)}}94%,95%{{transform:translateY(0)}}}}"
+                 f".pc{{transform:translateY(-{fecha}px);animation:pc 8s ease-in-out infinite}}"
+                 f".pb{{transform:translateY({fecha}px);animation:pb 8s ease-in-out infinite}}")
+    t.add('<g clip-path="url(#forma)">', f'<rect width="{W}" height="{H}" fill="{PRETO}"/>',
+          f'<g mask="url(#some)"><image href="{imagem("trono.webp")}" x="{ix}" y="{iy:.0f}" width="{1199 * e:.0f}" height="{400 * e:.0f}"/></g>',
+          f'<rect class="pc" width="{W}" height="{H / 2}" fill="{PRETO}"/><rect class="pb" y="{H / 2}" width="{W}" height="{H / 2}" fill="{PRETO}"/>')
+    t.add(t.t(1110, 196, "完", 120, "kanji", "none", anchor="middle", extra=f'stroke="{LILAS}" stroke-width="1.5"'))
+    t.txt(70, 110, "Desde quando você achou", 31, "corte", "#fff")
+    t.txt(70, 150, "que isso era só um README?", 31, "corte", LILAS)
+    t.txt(70, 198, "se curtiu algum projeto, deixa uma estrela", 17, "mono", SUAVE)
+    petalas(t, rnd, 12, 100, 1380)
+    t.add('</g>')
+    luz_na_borda(t, d, 9, 3)
     return t
 
 
-# ----------------------------------------------------------------
 def main():
     print("gerando:")
     cabecalho().salvar("cabecalho.svg")
-    licenca(avatar()).salvar("licenca.svg")
-    nen().salvar("nen.svg")
-    titulo_secao("ARCOS", "o que eu tô construindo").salvar("secao-arcos.svg")
-    arco_destaque().salvar("arco-1.svg")
-    arco(2, "JARVIS", "Memória de código persistente pra agentes de IA. Sabe onde cada coisa está no projeto.",
-         ["Node.js", "MCP", "tree-sitter", "SQLite"], "em uso todo dia", "memoria").salvar("arco-2.svg")
-    arco(3, "ERP CONCESSIONÁRIA", "Gestão completa de concessionária: API, painel web e deploy em VPS.",
-         ["FastAPI", "Next.js", "PostgreSQL", "Docker"], "Docker + Nginx em VPS", "carro").salvar("arco-3.svg")
+    ficha(avatar()).salvar("ficha.svg")
+    destaque().salvar("aizen.svg")
+    faixa(1, 1, "AizenIA", "記", "Memória de código persistente pra agentes de IA: sabe onde cada coisa está no projeto.",
+          "Node.js · MCP · tree-sitter · SQLite", "em uso todo dia").salvar("aizenia.svg")
+    faixa(2, 0, "AizenLive", "映", "Plugin do OBS: multistream, chats juntos, alertas e painel pra equipe.",
+          "C++ · Python · FastAPI · React", "em breve").salvar("aizenlive.svg")
+    faixa(3, 1, "ERP de concessionária", "車", "Gestão completa da loja: API, painel web e site.",
+          "FastAPI · Next.js · PostgreSQL · Docker", "ver o código →", True).salvar("erp.svg")
+    faixa(4, 0, "Spacercord", "音", "Compartilhe a tela escolhendo quais programas levam áudio junto.",
+          "Electron · C++ · WebRTC · LiveKit", "baixar a última versão →", True).salvar("spacercord.svg")
     rodape().salvar("rodape.svg")
-
     dados = contribuicoes()
     if dados is None:
-        print("  floresta.svg  pulada (sem GITHUB_TOKEN)")
+        print("  anel.svg  pulado (sem GITHUB_TOKEN)")
     else:
-        floresta(*dados).salvar("floresta.svg")
+        anel(*dados).salvar("anel.svg")
 
 
 if __name__ == "__main__":
