@@ -171,9 +171,6 @@ def ficha(foto):
     papel = f"M0 0H{D0}L{D1} {H}H0Z"
     t.defs.append(
         f'<clipPath id="papel"><path d="{papel}"/></clipPath><clipPath id="foto"><path d="{quadro}"/></clipPath>'
-        '<filter id="duo" color-interpolation-filters="sRGB"><feColorMatrix values=".3 .59 .11 0 0 .3 .59 .11 0 0 .3 .59 .11 0 0 0 0 0 1 0"/>'
-        '<feComponentTransfer><feFuncR type="table" tableValues=".05 .55 .98"/><feFuncG type="table" tableValues=".02 .28 .9"/>'
-        '<feFuncB type="table" tableValues=".1 .85 1"/></feComponentTransfer></filter>'
         f'<linearGradient id="bar"><stop offset="0" stop-color="{VIOLETA}"/><stop offset="1" stop-color="{MAGENTA}"/></linearGradient>')
     t.css.append(
         "@keyframes barra{0%{transform:scaleX(0);opacity:1}16%,94%{transform:scaleX(1);opacity:1}100%{transform:scaleX(1);opacity:0}}"
@@ -188,10 +185,10 @@ def ficha(foto):
     # registro, no claro
     t.add('<g clip-path="url(#foto)">', f'<rect x="60" y="60" width="170" height="220" fill="{TINTA}"/>')
     if foto:
-        t.add(f'<image href="{foto}" x="35" y="60" width="220" height="220" preserveAspectRatio="xMidYMid slice" filter="url(#duo)"/>')
+        t.add(f'<image href="{foto}" x="35" y="60" width="220" height="220" preserveAspectRatio="xMidYMid slice"/>')
     else:
         t.txt(145, 220, "五", 110, "kanji", VIOLETA, anchor="middle")
-    t.add(f'<rect style="animation:varre 5s ease-in-out infinite" x="60" y="60" width="170" height="50" fill="{LILAS}" opacity=".25"/></g>',
+    t.add(f'<rect style="animation:varre 5s ease-in-out infinite" x="60" y="60" width="170" height="50" fill="#fff" opacity=".12"/></g>',
           f'<path d="{quadro}" fill="none" stroke="{TINTA}" stroke-width="2"/>')
     x = 262
     t.txt(x, 80, "五番隊", 18, "kanji", VIOLETA, ls=4)
